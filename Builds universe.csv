@@ -1,0 +1,61 @@
+"""
+Builds universe.csv from NSE's official lists.
+
+Usage:
+    python build_universe.py            # Nifty Total Market (750) + Nifty 500 + Microcap 250, merged
+    python build_universe.py all        # every NSE EQ-series stock (~2000+), screener's turnover rule trims it
+
+Run this on your own PC (NSE blocks many cloud IPs, GitHub Actions can fail).
+"""
+import io
+import sys
+import requests
+import pandas as pd
+
+BASE = "https://nsearchives.nseindia.com/content"
+INDEX_LISTS = [
+    f"{BASE}/indices/ind_niftytotalmarket_list.csv",
+    f"{BASE}/indices/ind_nifty500list.csv",
+    f"{BASE}/indices/ind_niftymicrocap250_list.csv",
+]
+ALL_EQUITY = f"{BASE}/equity/EQUITY_L.csv"
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+    "Accept": "text/csv,*/*",
+    "Referer": "https://www.nseindia.com/",
+}
+
+
+def get_csv(url):
+    r = requests.get(url, headers=HEADERS, timeout=30)
+    r.raise_for_status()
+    return pd.read_csv(io.StringIO(r.text))
+
+
+def main():
+    mode = sys.argv[1] if len(sys.argv) > 1 else "index"
+    symbols = set()
+
+    if mode == "all":
+        df = get_csv(ALL_EQUITY)
+        df.columns = [c.strip() for c in df.columns]
+        df = df[df["SERIES"].str.strip() == "EQ"]
+        symbols.update(df["SYMBOL"].astype(str).str.strip())
+    else:
+        for url in INDEX_LISTS:
+            try:
+                df = get_csv(url)
+                df.columns = [c.strip() for c in df.columns]
+                symbols.update(df["Symbol"].astype(str).str.strip())
+                print("OK  ", url.split("/")[-1], len(df))
+            except Exception as e:
+                print("FAIL", url.split("/")[-1], e)
+
+    out = pd.DataFrame({"symbol": sorted(symbols)})
+    out.to_csv("universe.csv", index=False)
+    print("universe.csv saved:", len(out), "symbols")
+
+
+if __name__ == "__main__":
+    main()
